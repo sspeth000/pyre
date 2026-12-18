@@ -42,6 +42,7 @@ interface WorkspaceState {
   cache: Map<string, string>;
   cacheOrder: string[];
   decompiled: Map<string, string>;
+  decompileFailures: Map<string, string>;
   bulkProgress: BulkProgress | null;
   status: "idle" | "loading" | "ready" | "error";
   errorMessage: string | null;
@@ -102,6 +103,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   cache: new Map(),
   cacheOrder: [],
   decompiled: new Map(),
+  decompileFailures: new Map(),
   bulkProgress: null,
   status: "idle",
   errorMessage: null,
@@ -142,6 +144,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         cache: new Map(),
         cacheOrder: [],
         decompiled: new Map(),
+        decompileFailures: new Map(),
         bulkProgress: null,
         status: "ready",
       });
@@ -255,6 +258,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const undefinedCalls: { caller: DecompiledFunction; callee: DecompiledFunction }[] = [];
     const xrefsTo = new Map(initial.xrefsTo);
     const decompiled = new Map(initial.decompiled);
+    const decompileFailures = new Map(initial.decompileFailures);
     let completed = 0;
 
     // Only accept FUN_<hex> call targets that point into a mapped region.
@@ -280,6 +284,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
             get().tabs.find((tab) => tab.addr === entry.addr && tab.code)?.code ??
             await session.decompile(entry.addr, name);
           decompiled.set(key, code);
+          decompileFailures.delete(key);
 
           const result: DecompiledFunction = { addr: entry.addr, name, code };
           files.push(result);
@@ -313,7 +318,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
           indexCallers(code, entry.addr, workingBinary, xrefsTo);
         } catch (err) {
-          failures.push(`${name} (0x${entry.addr.toString(16)}): ${err instanceof Error ? err.message : String(err)}`);
+          const message = err instanceof Error ? err.message : String(err);
+          failures.push(`${name} (0x${entry.addr.toString(16)}): ${message}`);
+          decompileFailures.set(key, message);
         }
 
         completed++;
@@ -321,6 +328,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           binary: { ...workingBinary },
           xrefsTo: new Map(xrefsTo),
           decompiled: new Map(decompiled),
+          decompileFailures: new Map(decompileFailures),
           bulkProgress: {
             completed,
             total: queue.length,
@@ -365,6 +373,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       cache: new Map(),
       cacheOrder: [],
       decompiled: new Map(),
+      decompileFailures: new Map(),
       bulkProgress: null,
       status: "idle",
       errorMessage: null,
