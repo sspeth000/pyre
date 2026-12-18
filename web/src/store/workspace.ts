@@ -6,6 +6,7 @@ import { DecompilerClient, DecompilerSession } from "@/decompiler/client";
 import { parseBinary } from "@/parsers";
 import type { ParsedBinary, Hex, FunctionEntry } from "@/decompiler/types";
 import { resolveCall, iterCallsites } from "@/decompiler/resolveCall";
+import { registerFunction } from "@/decompiler/function-registry";
 
 const CACHE_CAP = 64;
 
@@ -246,10 +247,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
 
     const { session } = initial;
-    const workingBinary: ParsedBinary = {
-      ...initial.binary,
-      functions: [...initial.binary.functions],
-    };
+    // Parser and analysis share this exact array as the function registry.
+    const workingBinary: ParsedBinary = initial.binary;
     const queue = [...workingBinary.functions];
     const files: DecompiledFunction[] = [];
     const failures: string[] = [];
@@ -298,7 +297,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
             let callee = workingBinary.functions.find((f) => f.addr === target);
             if (!callee) {
               callee = { addr: target, name: `FUN_${target.toString(16)}` };
-              workingBinary.functions.push(callee);
+              registerFunction(workingBinary.functions, callee);
               queue.push(callee);
               undefinedCalls.push({
                 caller: result,
@@ -319,7 +318,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
         completed++;
         set({
-          binary: { ...workingBinary, functions: [...workingBinary.functions] },
+          binary: { ...workingBinary },
           xrefsTo: new Map(xrefsTo),
           decompiled: new Map(decompiled),
           bulkProgress: {
