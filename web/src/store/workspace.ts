@@ -238,7 +238,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       ...initial.binary,
       functions: [...initial.binary.functions],
     };
-    const known = new Set(workingBinary.functions.map((f) => f.addr.toString()));
     const queue = [...workingBinary.functions];
     const files: DecompiledFunction[] = [];
     const failures: string[] = [];
@@ -285,7 +284,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
             if (!callee) {
               callee = { addr: target, name: `FUN_${target.toString(16)}` };
               workingBinary.functions.push(callee);
-              known.add(targetKey);
               queue.push(callee);
               undefinedCalls.push({
                 caller: result,
