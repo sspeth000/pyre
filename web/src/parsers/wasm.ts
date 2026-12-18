@@ -10,6 +10,7 @@
 
 import type { ParsedBinary } from "@/decompiler/types";
 import { archForWasm } from "@/decompiler/arch-map";
+import { normalizeFunctionRegistry } from "@/decompiler/function-registry";
 
 export async function parseWasm(bytes: Uint8Array): Promise<ParsedBinary> {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -115,9 +116,7 @@ export async function parseWasm(bytes: Uint8Array): Promise<ParsedBinary> {
     strings: [], // wasm strings live in data section; not surfaced in v1
     readonly: [[codeRegion.vaddr, BigInt(codeRegion.bytes.length)]],
     entryPoint: undefined,
-    functions: functions.sort((a, b) =>
-      a.addr < b.addr ? -1 : a.addr > b.addr ? 1 : 0,
-    ),
+    functions: normalizeFunctionRegistry(functions),
   };
 
   // Hint: dv unused for wasm parsing — reading single bytes is enough,
