@@ -200,8 +200,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       const cache = new Map(state.cache);
       const cacheOrder = [...state.cacheOrder];
       const decompiled = new Map(state.decompiled);
-      decompiled.set(key, code);
       const key = addr.toString();
+      decompiled.set(key, code);
       cache.set(key, code);
       cacheOrder.push(key);
       evictTo({ cache, cacheOrder });
