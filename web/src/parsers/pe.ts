@@ -6,6 +6,7 @@
 import type { ParsedBinary } from "@/decompiler/types";
 import { archFromPe } from "@/decompiler/arch-map";
 import { scanStrings } from "./index";
+import { normalizeFunctionRegistry, registerFunction } from "@/decompiler/function-registry";
 
 const IMAGE_SCN_MEM_WRITE = 0x80000000;
 
@@ -193,15 +194,7 @@ export async function parsePe(bytes: Uint8Array): Promise<ParsedBinary> {
     strings.push(...scanStrings(region.vaddr, region.bytes));
   }
 
-  const seen = new Set<string>();
-  const uniqFunctions = functions
-    .filter((f) => {
-      const k = f.addr.toString();
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    })
-    .sort((a, b) => (a.addr < b.addr ? -1 : a.addr > b.addr ? 1 : 0));
+  const uniqFunctions = normalizeFunctionRegistry(functions);
 
   // EntryPoint RVA at offset 16 of optional header.
   const epRva = dv.getUint32(optHeaderOff + 16, true);
@@ -211,11 +204,9 @@ export async function parsePe(bytes: Uint8Array): Promise<ParsedBinary> {
   // Surface the entry point as a synthetic symbol so the user has at
   // least one click-target. Real symbols at the same address are kept
   // (we only insert when no existing function lands on entryPoint).
-  if (entryPoint != null && !uniqFunctions.some((f) => f.addr === entryPoint)) {
-    const ep = entryPoint;
-    let i = uniqFunctions.findIndex((f) => f.addr > ep);
-    if (i < 0) i = uniqFunctions.length;
-    uniqFunctions.splice(i, 0, { addr: ep, name: "entry" });
+  if (entryPoint != null) {
+    registerFunction(uniqFunctions, { addr: entryPoint, name: "entry" });
+    normalizeFunctionRegistry(uniqFunctions);
   }
 
   return {
