@@ -220,7 +220,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
   },
 
-  async decompileAll() {
+  async decompileAll(): Promise<{
+    files: DecompiledFunction[];
+    failures: string[];
+    undefinedCalls: { caller: DecompiledFunction; callee: DecompiledFunction }[];
+  }> {
     const initial = get();
     if (!initial.session || !initial.binary) {
       throw new Error("Load a binary before decompiling.");
@@ -229,41 +233,89 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       throw new Error("A full decompilation is already running.");
     }
 
-    const { session, binary } = initial;
-    const entries = binary.functions;
+    const { session } = initial;
+    const workingBinary: ParsedBinary = {
+      ...initial.binary,
+      functions: [...initial.binary.functions],
+    };
+    const known = new Set(workingBinary.functions.map((f) => f.addr.toString()));
+    const queue = [...workingBinary.functions];
     const files: DecompiledFunction[] = [];
     const failures: string[] = [];
+    const undefinedCalls: { caller: DecompiledFunction; callee: DecompiledFunction }[] = [];
     const xrefsTo = new Map(initial.xrefsTo);
-    set({ bulkProgress: { completed: 0, total: entries.length, failed: 0 } });
+    let completed = 0;
+
+    // Only accept FUN_<hex> call targets that point into a mapped region.
+    // Newly accepted targets are queued, so their own direct calls are scanned.
+    const isMappedAddress = (addr: Hex) =>
+      workingBinary.regions.some(
+        (region) => addr >= region.vaddr && addr < region.vaddr + BigInt(region.bytes.length),
+      );
+
+    set({ bulkProgress: { completed, total: queue.length, failed: 0 } });
 
     try {
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
+      while (completed < queue.length) {
+        const entry = queue[completed];
         const name = functionName(entry);
         const key = entry.addr.toString();
+        let code: string | null = null;
+
         try {
-          // Reuse an existing result when available; otherwise ask the
-          // existing worker session to decompile this function directly.
-          const code = get().cache.get(key) ??
+          code =
+            get().cache.get(key) ??
             get().tabs.find((tab) => tab.addr === entry.addr && tab.code)?.code ??
             await session.decompile(entry.addr, name);
 
-          files.push({ addr: entry.addr, name, code });
-          indexCallers(code, entry.addr, binary, xrefsTo);
+          const result: DecompiledFunction = { addr: entry.addr, name, code };
+          files.push(result);
+
+          const discoveredThisCaller = new Set<string>();
+          for (const id of iterCallsites(code)) {
+            const match = /^FUN_([0-9a-fA-F]+)$/.exec(id);
+            if (!match) continue;
+            const target = BigInt("0x" + match[1]);
+            const targetKey = target.toString();
+            if (target === entry.addr || discoveredThisCaller.has(targetKey)) continue;
+            discoveredThisCaller.add(targetKey);
+            if (!isMappedAddress(target)) continue;
+
+            let callee = workingBinary.functions.find((f) => f.addr === target);
+            if (!callee) {
+              callee = { addr: target, name: `FUN_${target.toString(16)}` };
+              workingBinary.functions.push(callee);
+              known.add(targetKey);
+              queue.push(callee);
+              undefinedCalls.push({
+                caller: result,
+                callee: { addr: target, name: functionName(callee), code: "" },
+              });
+            } else if (callee.name.startsWith("FUN_")) {
+              undefinedCalls.push({
+                caller: result,
+                callee: { addr: target, name: functionName(callee), code: "" },
+              });
+            }
+          }
+
+          indexCallers(code, entry.addr, workingBinary, xrefsTo);
         } catch (err) {
           failures.push(`${name} (0x${entry.addr.toString(16)}): ${err instanceof Error ? err.message : String(err)}`);
         }
 
+        completed++;
         set({
+          binary: { ...workingBinary, functions: [...workingBinary.functions] },
           xrefsTo: new Map(xrefsTo),
           bulkProgress: {
-            completed: i + 1,
-            total: entries.length,
+            completed,
+            total: queue.length,
             failed: failures.length,
           },
         });
       }
-      return { files, failures };
+      return { files, failures, undefinedCalls };
     } finally {
       set({ bulkProgress: null });
     }
