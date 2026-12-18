@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useWorkspace } from "@/store/workspace";
+import type { DecompiledFunction } from "@/store/workspace";
 import type { Hex } from "@/decompiler/types";
 import { resolveCall, iterCallsites } from "@/decompiler/resolveCall";
 import { downloadZip } from "@/utils/zip";
