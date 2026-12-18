@@ -15,6 +15,7 @@ export function XrefsPanel() {
   const tabs = useWorkspace((s) => s.tabs);
   const xrefsTo = useWorkspace((s) => s.xrefsTo);
   const decompiled = useWorkspace((s) => s.decompiled);
+  const decompileFailures = useWorkspace((s) => s.decompileFailures);
   const bulkProgress = useWorkspace((s) => s.bulkProgress);
   const openTab = useWorkspace((s) => s.openTab);
   const [exporting, setExporting] = useState(false);
@@ -63,58 +64,81 @@ export function XrefsPanel() {
     setExporting(true);
     setExportMessage("");
     try {
-      // The parser/analysis pipeline owns discovery. Export is deliberately
-      // a read-only consumer of the shared function inventory and source cache.
+      // The parser and background analysis own discovery. Export every entry
+      // in their shared inventory, including entries whose decompilation failed.
       const inventory = [...binary.functions].sort((a, b) =>
         a.addr < b.addr ? -1 : a.addr > b.addr ? 1 : 0,
       );
-      const files = inventory
-        .map((entry) => ({
-          addr: entry.addr,
-          name: functionName(entry),
-          code: decompiled.get(entry.addr.toString()) ?? "",
-        }))
-        .filter((entry) => entry.code.length > 0);
-
-      if (files.length === 0) {
-        throw new Error("No decompiled functions are available yet.");
+      if (inventory.length === 0) {
+        throw new Error("The function inventory is empty.");
       }
 
-      const stem = (fileName ?? "binary").replace(/\.[^.]+$/, "") || "binary";
+      const stem = (fileName ?? "binary").replace(/\\.[^.]+$/, "") || "binary";
       const safe = (value: string) =>
         value.replace(/[^a-zA-Z0-9_.-]+/g, "_").slice(0, 100) || "function";
-      const scriptPath = (file: { name: string; addr: Hex }) =>
-        `${safe(file.name)}_0x${file.addr.toString(16)}.c`;
+      const scriptPath = (file: { name: string; addr: Hex }, extension: string) =>
+        `${safe(file.name)}_0x${file.addr.toString(16)}.${extension}`;
 
       const zipFiles: { name: string; content: string }[] = [];
-      const exportedAddresses = new Set(files.map((f) => f.addr.toString()));
-      for (const file of files) {
-        const isUndefined = /^FUN_[0-9a-fA-F]+$/.test(file.name);
+      let exported = 0;
+      let failed = 0;
+      let namedExported = 0;
+      let undefinedExported = 0;
+      const failureReport: string[] = [];
+
+      for (const entry of inventory) {
+        const name = functionName(entry);
+        const key = entry.addr.toString();
+        const code = decompiled.get(key);
+        if (code) {
+          const isUndefined = /^FUN_[0-9a-fA-F]+$/.test(name);
+          zipFiles.push({
+            name: `${isUndefined ? "undefined_scripts" : "scripts"}/${scriptPath({ name, addr: entry.addr }, "c")}`,
+            content: code,
+          });
+          exported++;
+          if (isUndefined) undefinedExported++;
+          else namedExported++;
+          continue;
+        }
+
+        // A failed function is still represented in the ZIP. If no explicit
+        // error was recorded, preserve it as a missing-source failure record
+        // rather than silently omitting it.
+        const error = decompileFailures.get(key) ??
+          "No decompiled source or recorded decompiler error is available for this function.";
         zipFiles.push({
-          name: `${isUndefined ? "undefined_scripts" : "scripts"}/${scriptPath(file)}`,
-          content: file.code,
+          name: `failed_scripts/${scriptPath({ name, addr: entry.addr }, "txt")}`,
+          content: [
+            `Function: ${name}`,
+            `Address: 0x${entry.addr.toString(16)}`,
+            "Status: Decompilation failed or source was unavailable",
+            "",
+            "Details:",
+            error,
+            "",
+          ].join("\\n"),
         });
+        failed++;
+        failureReport.push(`  ${name} @ 0x${entry.addr.toString(16)}: ${error}`);
       }
 
-      const missing = inventory.filter((entry) =>
-        !exportedAddresses.has(entry.addr.toString()),
-      );
       const report = [
         `Binary: ${fileName ?? "unknown"}`,
         `Functions in parser/analysis inventory: ${inventory.length}`,
-        `Functions exported: ${files.length}`,
-        `Named functions exported: ${files.filter((f) => !/^FUN_[0-9a-fA-F]+$/.test(f.name)).length}`,
-        `Undefined functions exported: ${files.filter((f) => /^FUN_[0-9a-fA-F]+$/.test(f.name)).length}`,
-        `Functions without decompiled source: ${missing.length}`,
+        `Successfully exported C files: ${exported}`,
+        `Named C files: ${namedExported}`,
+        `Undefined C files: ${undefinedExported}`,
+        `Failure records exported: ${failed}`,
         "",
-        "Functions without source:",
-        ...missing.map((f) => `  ${functionName(f)} @ 0x${f.addr.toString(16)}`),
+        "Failed or unavailable functions:",
+        ...failureReport,
       ];
-      zipFiles.push({ name: "report.txt", content: report.join("\n") });
+      zipFiles.push({ name: "report.txt", content: report.join("\\n") });
 
       downloadZip(zipFiles, `${stem}-decompiled.zip`);
       setExportMessage(
-        `Exported ${files.length} of ${inventory.length} inventoried functions.${missing.length ? ` ${missing.length} had no source.` : ""}`,
+        `Exported all ${inventory.length} inventory entries: ${exported} C files and ${failed} failure records in failed_scripts/.`,
       );
     } catch (err) {
       setExportMessage(err instanceof Error ? err.message : String(err));
