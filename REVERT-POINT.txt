@@ -1,0 +1,50 @@
+PYRE FULL-DECOMPILE / ZIP-EXPORT ROLLBACK POINT
+================================================
+
+Repository: https://github.com/sspeth000/pyre
+Merged pull request: #1
+Pull request: https://github.com/sspeth000/pyre/pull/1
+Feature branch: feature/full-decompile-export
+
+PRE-CHANGE BASELINE
+-------------------
+Branch: main
+Baseline commit: 835d7dd871304966165339d8cc7ae2deb0d00789
+
+This is the exact main commit immediately before PR #1 was merged.
+Checking out this commit restores the repository to its pre-feature state.
+
+MERGED FEATURE COMMIT
+---------------------
+Commit: f8dea02e30a7670be6b4310855e380b6fc5d2f9f
+Merge method: squash
+
+SAFE ROLLBACK (RECOMMENDED)
+---------------------------
+From a local clone of the repository, run:
+
+  git switch main
+  git pull origin main
+  git revert --no-edit f8dea02e30a7670be6b4310855e380b6fc5d2f9f
+  git push origin main
+
+This creates a new commit that reverses the feature while preserving Git history.
+
+RESTORE THE EXACT PRE-CHANGE SNAPSHOT
+------------------------------------
+To inspect or temporarily check out the exact pre-feature state:
+
+  git switch --detach 835d7dd871304966165339d8cc7ae2deb0d00789
+
+To create a new branch from that baseline:
+
+  git switch -c restore-pre-full-decompile 835d7dd871304966165339d8cc7ae2deb0d00789
+
+IMPORTANT
+---------
+Do not use 'git reset --hard' on the shared main branch as a routine rollback.
+The revert command above is safer because it preserves the published history.
+
+This file is a rollback reference, not a copy of the source files. Git commit
+835d7dd871304966165339d8cc7ae2deb0d00789 preserves the complete pre-change
+repository snapshot.
