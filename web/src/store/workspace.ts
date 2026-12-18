@@ -4,7 +4,7 @@
 import { create } from "zustand";
 import { DecompilerClient, DecompilerSession } from "@/decompiler/client";
 import { parseBinary } from "@/parsers";
-import type { ParsedBinary, Hex } from "@/decompiler/types";
+import type { ParsedBinary, Hex, FunctionEntry } from "@/decompiler/types";
 import { resolveCall, iterCallsites } from "@/decompiler/resolveCall";
 
 const CACHE_CAP = 64;
@@ -12,10 +12,22 @@ const CACHE_CAP = 64;
 export interface OpenTab {
   addr: Hex;
   name: string;
-  code?: string;          // populated once decompile resolves
+  code?: string;
   loading: boolean;
   error?: string;
-  ms?: number;            // last decompile latency, for the status bar
+  ms?: number;
+}
+
+export interface DecompiledFunction {
+  addr: Hex;
+  name: string;
+  code: string;
+}
+
+export interface BulkProgress {
+  completed: number;
+  total: number;
+  failed: number;
 }
 
 interface WorkspaceState {
@@ -25,18 +37,16 @@ interface WorkspaceState {
   session: DecompilerSession | null;
   tabs: OpenTab[];
   focusedAddr: Hex | null;
-  // Caller index built lazily as we decompile. Map<callee, callers[]>.
   xrefsTo: Map<string, Hex[]>;
-  // Cache of decompiled C, keyed by addr-as-string (BigInt isn't a
-  // valid Map-key for `===` lookups... actually it is, but using
-  // strings here lets us serialize for tools).
   cache: Map<string, string>;
-  cacheOrder: string[];   // LRU order, oldest first
+  cacheOrder: string[];
+  bulkProgress: BulkProgress | null;
   status: "idle" | "loading" | "ready" | "error";
   errorMessage: string | null;
 
   loadFile(file: File): Promise<void>;
   openTab(addr: Hex): Promise<void>;
+  decompileAll(): Promise<{ files: DecompiledFunction[]; failures: string[] }>;
   closeTab(addr: Hex): void;
   focusTab(addr: Hex): void;
   reset(): void;
@@ -49,10 +59,6 @@ function evictTo(state: { cache: Map<string, string>; cacheOrder: string[] }) {
   }
 }
 
-// Build the to-callers index opportunistically as we decompile new
-// functions. resolveCall handles named symbols + Ghidra's synthetic
-// FUN_<hex> / func_0x<hex> forms — without it the panel stayed empty
-// for stripped binaries (every call rendered as func_0xNNN).
 function indexCallers(
   code: string,
   callerAddr: Hex,
@@ -66,14 +72,17 @@ function indexCallers(
     if (seenInThisFn.has(id)) continue;
     seenInThisFn.add(id);
     const callee = resolveCall(id, nameToAddr);
-    if (callee == null) continue;
-    if (callee === callerAddr) continue; // skip self-recursion
+    if (callee == null || callee === callerAddr) continue;
     const key = callee.toString();
     const existing = xrefs.get(key) ?? [];
     if (!existing.some((c) => c === callerAddr)) {
       xrefs.set(key, [...existing, callerAddr]);
     }
   }
+}
+
+function functionName(entry: FunctionEntry): string {
+  return entry.name || `FUN_${entry.addr.toString(16)}`;
 }
 
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
@@ -86,24 +95,21 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   xrefsTo: new Map(),
   cache: new Map(),
   cacheOrder: [],
+  bulkProgress: null,
   status: "idle",
   errorMessage: null,
 
   async loadFile(file: File) {
-    set({ status: "loading", errorMessage: null });
+    set({ status: "loading", errorMessage: null, bulkProgress: null });
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const binary = await parseBinary(bytes);
 
-      // Tear down any previous session — we don't multi-binary in v1.
       const prev = get();
       if (prev.session) await prev.session.close().catch(() => {});
       if (prev.client) prev.client.terminate();
 
       const client = new DecompilerClient();
-      // import.meta.env.BASE_URL is `/` in dev and `/<repo>/` under
-      // a GH Pages project page — vite injects it at build time so
-      // the same code works in both deployment shapes.
       const base = import.meta.env.BASE_URL;
       await client.init({
         specBaseUrl: `${base}specs/`,
@@ -128,15 +134,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         xrefsTo: new Map(),
         cache: new Map(),
         cacheOrder: [],
+        bulkProgress: null,
         status: "ready",
       });
 
-      // Auto-open the most useful function so the user sees something
-      // real instead of e.g. _mh_execute_header (which is the Mach-O
-      // header struct, not code, and decompiles to halt_baddata).
-      // Preference: main → _main → entry point → first function.
-      const byName = (n: string) =>
-        binary.functions.find((f) => f.name === n);
+      const byName = (n: string) => binary.functions.find((f) => f.name === n);
       const first =
         byName("main") ??
         byName("_main") ??
@@ -163,9 +165,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       return;
     }
     const fnEntry = state.binary.functions.find((f) => f.addr === addr);
-    const name =
-      fnEntry?.name ?? `FUN_${addr.toString(16)}`;
-
+    const name = fnEntry ? functionName(fnEntry) : `FUN_${addr.toString(16)}`;
     const cached = state.cache.get(addr.toString());
     if (cached) {
       set({
@@ -184,8 +184,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     try {
       const code = await state.session.decompile(addr, name);
       const ms = Math.round(performance.now() - t0);
-
-      // Update cache (LRU).
       const cache = new Map(state.cache);
       const cacheOrder = [...state.cacheOrder];
       const key = addr.toString();
@@ -193,10 +191,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       cacheOrder.push(key);
       evictTo({ cache, cacheOrder });
 
-      // Index callers for the xrefs panel.
       const xrefsTo = new Map(state.xrefsTo);
       indexCallers(code, addr, state.binary, xrefsTo);
-
       set((s) => ({
         cache,
         cacheOrder,
@@ -220,6 +216,55 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
   },
 
+  async decompileAll() {
+    const initial = get();
+    if (!initial.session || !initial.binary) {
+      throw new Error("Load a binary before decompiling.");
+    }
+    if (initial.bulkProgress) {
+      throw new Error("A full decompilation is already running.");
+    }
+
+    const { session, binary } = initial;
+    const entries = binary.functions;
+    const files: DecompiledFunction[] = [];
+    const failures: string[] = [];
+    const xrefsTo = new Map(initial.xrefsTo);
+    set({ bulkProgress: { completed: 0, total: entries.length, failed: 0 } });
+
+    try {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const name = functionName(entry);
+        const key = entry.addr.toString();
+        try {
+          // Reuse an existing result when available; otherwise ask the
+          // existing worker session to decompile this function directly.
+          const code = get().cache.get(key) ??
+            get().tabs.find((tab) => tab.addr === entry.addr && tab.code)?.code ??
+            await session.decompile(entry.addr, name);
+
+          files.push({ addr: entry.addr, name, code });
+          indexCallers(code, entry.addr, binary, xrefsTo);
+        } catch (err) {
+          failures.push(`${name} (0x${entry.addr.toString(16)}): ${err instanceof Error ? err.message : String(err)}`);
+        }
+
+        set({
+          xrefsTo: new Map(xrefsTo),
+          bulkProgress: {
+            completed: i + 1,
+            total: entries.length,
+            failed: failures.length,
+          },
+        });
+      }
+      return { files, failures };
+    } finally {
+      set({ bulkProgress: null });
+    }
+  },
+
   closeTab(addr: Hex) {
     const state = get();
     const idx = state.tabs.findIndex((t) => t.addr === addr);
@@ -227,7 +272,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const newTabs = state.tabs.filter((t) => t.addr !== addr);
     let nextFocus = state.focusedAddr;
     if (state.focusedAddr === addr) {
-      // Prefer the tab to the left of the closed one; fall back to the right.
       nextFocus = newTabs[Math.max(0, idx - 1)]?.addr ?? null;
     }
     set({ tabs: newTabs, focusedAddr: nextFocus });
@@ -251,6 +295,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       xrefsTo: new Map(),
       cache: new Map(),
       cacheOrder: [],
+      bulkProgress: null,
       status: "idle",
       errorMessage: null,
     });
