@@ -98,9 +98,16 @@ export function createZip(files: ZipFile[]): Blob {
   write32(ev, 16, localOffset);
   write16(ev, 20, 0);
 
-  return new Blob([...localParts, ...centralParts, end], {
-    type: "application/zip",
+  // Copy each typed array into a standalone ArrayBuffer. Newer TypeScript
+  // DOM typings reject Uint8Array<ArrayBufferLike> as a BlobPart because
+  // its backing buffer could theoretically be a SharedArrayBuffer.
+  const parts: BlobPart[] = [...localParts, ...centralParts, end].map((part) => {
+    const buffer = new ArrayBuffer(part.byteLength);
+    new Uint8Array(buffer).set(part);
+    return buffer;
   });
+
+  return new Blob(parts, { type: "application/zip" });
 }
 
 export function downloadZip(files: ZipFile[], filename: string): void {
