@@ -143,7 +143,8 @@ export function XrefsPanel() {
 
       const report = [
         `Binary: ${fileName ?? "unknown"}`,
-        `Functions in merged inventory/source map: ${inventory.length}`,\n        `Addresses present in decompiled source map: ${decompiled.size}`,
+        `Functions in merged inventory/source map: ${inventory.length}`,
+        `Addresses present in decompiled source map: ${decompiled.size}`,
         `Successfully exported C files: ${exported}`,
         `Named C files: ${namedExported}`,
         `Undefined C files: ${undefinedExported}`,
