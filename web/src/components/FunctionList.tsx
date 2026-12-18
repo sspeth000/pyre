@@ -2,6 +2,10 @@ import { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useWorkspace } from "@/store/workspace";
 
+function displayName(f: { name: string; addr: number | bigint }): string {
+  return f.name || `FUN_${f.addr.toString(16)}`;
+}
+
 export function FunctionList() {
   const binary = useWorkspace((s) => s.binary);
   const focused = useWorkspace((s) => s.focusedAddr);
@@ -13,20 +17,18 @@ export function FunctionList() {
     if (!binary) return [];
     const q = filter.trim().toLowerCase();
     if (!q) return binary.functions;
-    // Cheap fuzzy: substring on name OR address. Sort name-prefix
-    // matches first so typing "ma" puts `main` above
-    // `__libc_start_main`.
     return binary.functions
-      .filter(
-        (f) =>
-          f.name.toLowerCase().includes(q) ||
-          f.addr.toString(16).includes(q),
+      .filter((f) =>
+        displayName(f).toLowerCase().includes(q) ||
+        f.addr.toString(16).includes(q),
       )
       .sort((a, b) => {
-        const ap = a.name.toLowerCase().startsWith(q) ? 0 : 1;
-        const bp = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+        const an = displayName(a).toLowerCase();
+        const bn = displayName(b).toLowerCase();
+        const ap = an.startsWith(q) ? 0 : 1;
+        const bp = bn.startsWith(q) ? 0 : 1;
         if (ap !== bp) return ap - bp;
-        return a.name.localeCompare(b.name);
+        return an.localeCompare(bn);
       });
   }, [binary, filter]);
 
@@ -51,15 +53,11 @@ export function FunctionList() {
         </div>
       </div>
       <div ref={parentRef} className="flex-1 overflow-auto">
-        <div
-          style={{
-            height: virtual.getTotalSize(),
-            position: "relative",
-          }}
-        >
+        <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
           {virtual.getVirtualItems().map((vi) => {
             const f = items[vi.index];
             const isFocused = focused === f.addr;
+            const name = displayName(f);
             return (
               <button
                 key={f.addr.toString()}
@@ -70,18 +68,13 @@ export function FunctionList() {
                   "hover:bg-ink-800 transition-colors",
                   isFocused ? "bg-accent/20 text-white" : "text-ink-300",
                 ].join(" ")}
-                style={{
-                  top: vi.start,
-                  height: vi.size,
-                }}
-                title={`${f.name}  ·  0x${f.addr.toString(16)}${
-                  f.size ? `  ·  ${f.size} bytes` : ""
-                }`}
+                style={{ top: vi.start, height: vi.size }}
+                title={`${name}  ·  0x${f.addr.toString(16)}${f.size ? `  ·  ${f.size} bytes` : ""}`}
               >
                 <span className="text-ink-500 shrink-0">
                   {f.addr.toString(16).padStart(8, "0").slice(-8)}
                 </span>
-                <span className="truncate">{f.name}</span>
+                <span className="truncate">{name}</span>
               </button>
             );
           })}
