@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { useWorkspace } from "@/store/workspace";
-import type { DecompiledFunction } from "@/store/workspace";
 import type { Hex } from "@/decompiler/types";
 import { resolveCall, iterCallsites } from "@/decompiler/resolveCall";
 import { downloadZip } from "@/utils/zip";
@@ -15,9 +14,9 @@ export function XrefsPanel() {
   const focused = useWorkspace((s) => s.focusedAddr);
   const tabs = useWorkspace((s) => s.tabs);
   const xrefsTo = useWorkspace((s) => s.xrefsTo);
+  const decompiled = useWorkspace((s) => s.decompiled);
   const bulkProgress = useWorkspace((s) => s.bulkProgress);
   const openTab = useWorkspace((s) => s.openTab);
-  const decompileAll = useWorkspace((s) => s.decompileAll);
   const [exporting, setExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState("");
 
@@ -59,13 +58,27 @@ export function XrefsPanel() {
     }));
   }, [binary, focused, xrefsTo]);
 
-  async function handleExport() {
+  function handleExport() {
     if (!binary || exporting || bulkProgress) return;
     setExporting(true);
     setExportMessage("");
     try {
-      const { files, failures, undefinedCalls } = await decompileAll();
-      if (files.length === 0) throw new Error("No functions were successfully decompiled.");
+      // The parser/analysis pipeline owns discovery. Export is deliberately
+      // a read-only consumer of the shared function inventory and source cache.
+      const inventory = [...binary.functions].sort((a, b) =>
+        a.addr < b.addr ? -1 : a.addr > b.addr ? 1 : 0,
+      );
+      const files = inventory
+        .map((entry) => ({
+          addr: entry.addr,
+          name: functionName(entry),
+          code: decompiled.get(entry.addr.toString()) ?? "",
+        }))
+        .filter((entry) => entry.code.length > 0);
+
+      if (files.length === 0) {
+        throw new Error("No decompiled functions are available yet.");
+      }
 
       const stem = (fileName ?? "binary").replace(/\.[^.]+$/, "") || "binary";
       const safe = (value: string) =>
@@ -73,46 +86,35 @@ export function XrefsPanel() {
       const scriptPath = (file: { name: string; addr: Hex }) =>
         `${safe(file.name)}_0x${file.addr.toString(16)}.c`;
 
-      const zipFiles: { name: string; content: string }[] = files.map((file) => ({
-        name: `scripts/${scriptPath(file)}`,
-        content: file.code,
-      }));
-
-      // Keep all unnamed functions together in one flat folder.
-      // A callee may be referenced by multiple callers, so deduplicate by address.
-      const undefinedByAddress = new Map<string, DecompiledFunction>();
-      for (const edge of undefinedCalls) {
-        const key = edge.callee.addr.toString();
-        if (!undefinedByAddress.has(key)) undefinedByAddress.set(key, edge.callee);
-      }
-      for (const [key, calleeInfo] of undefinedByAddress) {
-        const callee = files.find((file) => file.addr.toString() === key);
+      const zipFiles: { name: string; content: string }[] = [];
+      const exportedAddresses = new Set(files.map((f) => f.addr.toString()));
+      for (const file of files) {
+        const isUndefined = /^FUN_[0-9a-fA-F]+$/.test(file.name);
         zipFiles.push({
-          name: `undefined_scripts/${scriptPath(calleeInfo)}`,
-          content: callee?.code ?? `// Discovered unnamed function at 0x${calleeInfo.addr.toString(16)}; decompilation did not produce source.\\n`,
+          name: `${isUndefined ? "undefined_scripts" : "scripts"}/${scriptPath(file)}`,
+          content: file.code,
         });
       }
 
+      const missing = inventory.filter((entry) =>
+        !exportedAddresses.has(entry.addr.toString()),
+      );
       const report = [
         `Binary: ${fileName ?? "unknown"}`,
+        `Functions in parser/analysis inventory: ${inventory.length}`,
         `Functions exported: ${files.length}`,
-        `Undefined direct-call targets discovered: ${undefinedCalls.length}`,
-        `Failed: ${failures.length}`,
+        `Named functions exported: ${files.filter((f) => !/^FUN_[0-9a-fA-F]+$/.test(f.name)).length}`,
+        `Undefined functions exported: ${files.filter((f) => /^FUN_[0-9a-fA-F]+$/.test(f.name)).length}`,
+        `Functions without decompiled source: ${missing.length}`,
         "",
-        "Undefined call groups:",
-        ...undefinedCalls.map((edge) =>
-          `  ${scriptPath(edge.caller)} -> ${scriptPath(edge.callee)}`,
-        ),
-        "",
-        ...failures,
+        "Functions without source:",
+        ...missing.map((f) => `  ${functionName(f)} @ 0x${f.addr.toString(16)}`),
       ];
       zipFiles.push({ name: "report.txt", content: report.join("\n") });
 
       downloadZip(zipFiles, `${stem}-decompiled.zip`);
       setExportMessage(
-        failures.length
-          ? `Exported ${files.length} functions; found ${undefinedCalls.length} unnamed call targets; ${failures.length} failed`
-          : `Exported ${files.length} functions, including ${undefinedCalls.length} unnamed call targets`,
+        `Exported ${files.length} of ${inventory.length} inventoried functions.${missing.length ? ` ${missing.length} had no source.` : ""}`,
       );
     } catch (err) {
       setExportMessage(err instanceof Error ? err.message : String(err));
@@ -153,14 +155,14 @@ export function XrefsPanel() {
             onClick={handleExport}
             disabled={!binary || binary.functions.length === 0 || exporting || !!bulkProgress}
             className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded border border-ink-700 bg-ink-850 text-ink-200 hover:text-white hover:border-accent hover:bg-ink-800 disabled:opacity-50 disabled:cursor-wait transition-colors text-xs"
-            title="Decompile every discovered function and download the C source files as a ZIP"
+            title="Export the parser/analysis function inventory and its cached C source"
           >
             {exporting ? (
               <span className="inline-block h-3 w-3 rounded-full border-2 border-ink-500 border-t-accent animate-spin" />
             ) : (
               <span aria-hidden="true">↓</span>
             )}
-            {exporting ? "Exporting all functions…" : "Export all functions"}
+            {exporting ? "Building ZIP…" : "Export all functions"}
           </button>
           {exportMessage && (
             <div className="mt-2 text-xs text-ink-400 break-words">{exportMessage}</div>
