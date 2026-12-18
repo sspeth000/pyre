@@ -100,6 +100,38 @@ export async function parsePe(bytes: Uint8Array): Promise<ParsedBinary> {
     }
   }
 
+  // x64 exception directory (.pdata) contains IMAGE_RUNTIME_FUNCTION_ENTRY
+  // records. These are authoritative function boundaries even when the
+  // binary has been stripped of exports and COFF symbols.
+  // Each record is { BeginAddress, EndAddress, UnwindInfoAddress } (3 RVAs).
+  if (machine === 0x8664) {
+    const exceptionDirOff = dataDirOff + 3 * 8;
+    const exceptionRva = dv.getUint32(exceptionDirOff, true);
+    const exceptionSize = dv.getUint32(exceptionDirOff + 4, true);
+    const exceptionFileOff = exceptionRva > 0
+      ? rvaToFile(exceptionRva, sections)
+      : null;
+    if (exceptionFileOff != null && exceptionSize >= 12) {
+      const count = Math.floor(exceptionSize / 12);
+      for (let i = 0; i < count; i++) {
+        const off = exceptionFileOff + i * 12;
+        if (off + 12 > bytes.length) break;
+        const beginRva = dv.getUint32(off, true);
+        const endRva = dv.getUint32(off + 4, true);
+        if (beginRva === 0 || endRva <= beginRva) continue;
+        const addr = imageBase + BigInt(beginRva);
+        const size = endRva - beginRva;
+        if (!functions.some((f) => f.addr === addr)) {
+          functions.push({
+            addr,
+            name: `FUN_${addr.toString(16)}`,
+            size,
+          });
+        }
+      }
+    }
+  }
+
   // COFF symbol table — present in MinGW/binutils output (and any
   // /DEBUG:DBGHELP build), absent from /DEBUG:PDB-only MSVC builds.
   // PointerToSymbolTable + NumberOfSymbols * 18-byte records, with a
