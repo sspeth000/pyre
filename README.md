@@ -17,6 +17,14 @@ Alpha. The core pipeline (binary parse → wasm decompile → Monaco render
 Other architectures Ghidra supports compile fine but are not bundled
 in the default spec set yet — see [Roadmap](#roadmap).
 
+## Live site
+
+Use the deployed GitHub Pages build here:
+
+**https://sspeth000.github.io/pyre/**
+
+The site is deployed from the `main` branch via GitHub Actions.
+
 ## Quick start
 
 You need:
