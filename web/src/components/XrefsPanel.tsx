@@ -64,13 +64,31 @@ export function XrefsPanel() {
     setExporting(true);
     setExportMessage("");
     try {
-      // The parser and background analysis own discovery. Export every entry
-      // in their shared inventory, including entries whose decompilation failed.
-      const inventory = [...binary.functions].sort((a, b) =>
+      // Merge the parser/analysis inventory with the decompiled-source map.
+      // The source map can contain successfully decompiled functions that the
+      // parser never registered (for example synthetic FUN_<address> entries).
+      const entries = new Map<string, { addr: Hex; name: string }>();
+      for (const entry of binary.functions) {
+        entries.set(entry.addr.toString(), {
+          addr: entry.addr,
+          name: functionName(entry),
+        });
+      }
+      for (const key of decompiled.keys()) {
+        if (entries.has(key)) continue;
+        let addr: Hex;
+        try {
+          addr = BigInt(key);
+        } catch {
+          continue;
+        }
+        entries.set(key, { addr, name: `FUN_${addr.toString(16)}` });
+      }
+      const inventory = [...entries.values()].sort((a, b) =>
         a.addr < b.addr ? -1 : a.addr > b.addr ? 1 : 0,
       );
       if (inventory.length === 0) {
-        throw new Error("The function inventory is empty.");
+        throw new Error("No functions or decompiled source entries are available.");
       }
 
       const stem = (fileName ?? "binary").replace(/\.[^.]+$/, "") || "binary";
@@ -125,7 +143,7 @@ export function XrefsPanel() {
 
       const report = [
         `Binary: ${fileName ?? "unknown"}`,
-        `Functions in parser/analysis inventory: ${inventory.length}`,
+        `Functions in merged inventory/source map: ${inventory.length}`,\n        `Addresses present in decompiled source map: ${decompiled.size}`,
         `Successfully exported C files: ${exported}`,
         `Named C files: ${namedExported}`,
         `Undefined C files: ${undefinedExported}`,
@@ -138,7 +156,7 @@ export function XrefsPanel() {
 
       downloadZip(zipFiles, `${stem}-decompiled.zip`);
       setExportMessage(
-        `Exported all ${inventory.length} inventory entries: ${exported} C files and ${failed} failure records in failed_scripts/.`,
+        `Exported ${exported} C files from ${inventory.length} merged entries and ${failed} failure records in failed_scripts/.`,
       );
     } catch (err) {
       setExportMessage(err instanceof Error ? err.message : String(err));
@@ -177,9 +195,9 @@ export function XrefsPanel() {
         <div className="border-t border-ink-800 p-3">
           <button
             onClick={handleExport}
-            disabled={!binary || binary.functions.length === 0 || exporting || !!bulkProgress}
+            disabled={!binary || (binary.functions.length === 0 && decompiled.size === 0) || exporting || !!bulkProgress}
             className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded border border-ink-700 bg-ink-850 text-ink-200 hover:text-white hover:border-accent hover:bg-ink-800 disabled:opacity-50 disabled:cursor-wait transition-colors text-xs"
-            title="Export the parser/analysis function inventory and its cached C source"
+            title="Export all known functions plus every cached decompiled C source"
           >
             {exporting ? (
               <span className="inline-block h-3 w-3 rounded-full border-2 border-ink-500 border-t-accent animate-spin" />
