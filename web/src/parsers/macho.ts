@@ -7,6 +7,7 @@
 import type { ParsedBinary } from "@/decompiler/types";
 import { archFromMacho } from "@/decompiler/arch-map";
 import { scanStrings } from "./index";
+import { normalizeFunctionRegistry } from "@/decompiler/function-registry";
 
 const MH_MAGIC_64 = 0xfeedfacf;
 const MH_CIGAM_64 = 0xcffaedfe;
@@ -198,16 +199,7 @@ export async function parseMacho(bytes: Uint8Array): Promise<ParsedBinary> {
     strings.push(...scanStrings(region.vaddr, region.bytes));
   }
 
-  // Sort + dedupe by address.
-  const seen = new Set<string>();
-  const uniqFunctions = functions
-    .filter((f) => {
-      const k = f.addr.toString();
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    })
-    .sort((a, b) => (a.addr < b.addr ? -1 : a.addr > b.addr ? 1 : 0));
+  const functionRegistry = normalizeFunctionRegistry(functions);
 
   return {
     format: "macho",
@@ -218,7 +210,7 @@ export async function parseMacho(bytes: Uint8Array): Promise<ParsedBinary> {
     strings,
     readonly,
     entryPoint: baseTextVMA ?? undefined,
-    functions: uniqFunctions,
+    functions: functionRegistry,
   };
 }
 
