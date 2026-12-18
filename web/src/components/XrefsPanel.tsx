@@ -66,7 +66,7 @@ export function XrefsPanel() {
       const { files, failures, undefinedCalls } = await decompileAll();
       if (files.length === 0) throw new Error("No functions were successfully decompiled.");
 
-      const stem = (fileName ?? "binary").replace(/\\.[^.]+$/, "") || "binary";
+      const stem = (fileName ?? "binary").replace(/\.[^.]+$/, "") || "binary";
       const safe = (value: string) =>
         value.replace(/[^a-zA-Z0-9_.-]+/g, "_").slice(0, 100) || "function";
       const scriptPath = (file: { name: string; addr: Hex }) =>
@@ -90,7 +90,7 @@ export function XrefsPanel() {
       }
 
       for (const [callerKey, group] of grouped) {
-        const folder = `undefined_scripts/${group.caller.replace(/\\.c$/, "")}/`;
+        const folder = `undefined_scripts/${group.caller.replace(/\.c$/, "")}/`;
         for (const [calleeFile] of group.callees) {
           const callee = files.find((f) => scriptPath(f) === calleeFile);
           if (callee) {
@@ -98,7 +98,7 @@ export function XrefsPanel() {
           } else {
             zipFiles.push({
               name: folder + calleeFile,
-              content: `// Discovered from ${group.caller}; address ${callerKey} was queued but not decompiled.\\n`,
+              content: `// Discovered from ${group.caller}; address ${callerKey} was queued but not decompiled.\n`,
             });
           }
         }
@@ -117,7 +117,7 @@ export function XrefsPanel() {
         "",
         ...failures,
       ];
-      zipFiles.push({ name: "report.txt", content: report.join("\\n") });
+      zipFiles.push({ name: "report.txt", content: report.join("\n") });
 
       downloadZip(zipFiles, `${stem}-decompiled.zip`);
       setExportMessage(
