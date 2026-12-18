@@ -8,6 +8,7 @@
 import type { ParsedBinary } from "@/decompiler/types";
 import { archFromElf } from "@/decompiler/arch-map";
 import { scanStrings } from "./index";
+import { normalizeFunctionRegistry, registerFunction } from "@/decompiler/function-registry";
 
 const ELFCLASS32 = 1;
 const ELFCLASS64 = 2;
@@ -165,19 +166,10 @@ export async function parseElf(bytes: Uint8Array): Promise<ParsedBinary> {
     strings.push(...scanStrings(region.vaddr, region.bytes));
   }
 
-  // De-dup function entries by address (symtab + dynsym overlap).
-  const seen = new Set<string>();
-  const uniqFunctions = functions.filter((f) => {
-    const k = f.addr.toString();
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-
-  // Stripped binary fallback: surface e_entry (typically _start) so
-  // the user has somewhere to click when no symbols survive.
-  if (e_entry !== 0n && !uniqFunctions.some((f) => f.addr === e_entry)) {
-    uniqFunctions.push({ addr: e_entry, name: "entry" });
+  const uniqFunctions = normalizeFunctionRegistry(functions);
+  if (e_entry !== 0n) {
+    registerFunction(uniqFunctions, { addr: e_entry, name: "entry" });
+    normalizeFunctionRegistry(uniqFunctions);
   }
 
   return {
@@ -189,8 +181,6 @@ export async function parseElf(bytes: Uint8Array): Promise<ParsedBinary> {
     strings,
     readonly,
     entryPoint: e_entry,
-    functions: uniqFunctions.sort((a, b) =>
-      a.addr < b.addr ? -1 : a.addr > b.addr ? 1 : 0,
-    ),
+    functions: uniqFunctions,
   };
 }
