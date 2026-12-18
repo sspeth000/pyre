@@ -1,11 +1,5 @@
-# Build the wasm decompiler + the React frontend, deploy to GitHub
-# Pages. Runs on every push to main, plus on demand via the Actions
-# tab. Project page URL: https://<owner>.github.io/<repo>/
-#
-# Caches:
-#   - emsdk install (~1 GB) — keyed on a fixed version tag so cache
-#     stays warm until we bump
-#   - npm dependencies — keyed on package-lock.json hash
+# Build the wasm decompiler + React frontend and deploy to this fork's
+# standard GitHub Pages project URL: https://<owner>.github.io/<repo>/
 
 name: Pages
 
@@ -19,7 +13,6 @@ permissions:
   pages: write
   id-token: write
 
-# Single in-flight run; queued pushes coalesce.
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -52,11 +45,8 @@ jobs:
 
       - name: Build web
         working-directory: web
-        # No BASE_PATH set — site is served at the root of a custom
-        # subdomain (pyre.fuzzing.science via web/public/CNAME), so the
-        # vite default base of "/" is correct. If you ever switch to
-        # serving under a project-page subpath, set:
-        #   BASE_PATH: /${{ github.event.repository.name }}/
+        env:
+          BASE_PATH: /${{ github.event.repository.name }}/
         run: npm run build
 
       - name: Upload Pages artifact
