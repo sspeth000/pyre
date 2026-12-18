@@ -17,6 +17,7 @@ export function App() {
 
   return (
     <div className="h-screen flex flex-col">
+      <StatusBar />
       <div className="flex-1 min-h-0">
         {showDrop ? (
           <FileDrop />
@@ -36,7 +37,6 @@ export function App() {
           </PanelGroup>
         )}
       </div>
-      <StatusBar />
     </div>
   );
 }
