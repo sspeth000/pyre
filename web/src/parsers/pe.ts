@@ -92,7 +92,7 @@ export async function parsePe(bytes: Uint8Array): Promise<ParsedBinary> {
           const name = new TextDecoder().decode(bytes.subarray(nameFileOff, end));
           const addr = imageBase + BigInt(fnRva);
           symbols.push([addr, name]);
-          functions.push({ addr, name });
+          registerFunction(functions, { addr, name });
           // ord+ordBase is reserved for ordinal lookups; we don't
           // surface those separately.
           void ordBase;
@@ -122,13 +122,11 @@ export async function parsePe(bytes: Uint8Array): Promise<ParsedBinary> {
         if (beginRva === 0 || endRva <= beginRva) continue;
         const addr = imageBase + BigInt(beginRva);
         const size = endRva - beginRva;
-        if (!functions.some((f) => f.addr === addr)) {
-          functions.push({
-            addr,
-            name: `FUN_${addr.toString(16)}`,
-            size,
-          });
-        }
+        registerFunction(functions, {
+          addr,
+          name: `FUN_${addr.toString(16)}`,
+          size,
+        });
       }
     }
   }
@@ -179,7 +177,7 @@ export async function parsePe(bytes: Uint8Array): Promise<ParsedBinary> {
           const sec = sections[sectionNumber - 1];
           const addr = imageBase + sec.rva + BigInt(value);
           symbols.push([addr, name]);
-          functions.push({ addr, name });
+          registerFunction(functions, { addr, name });
         }
       }
       i += 1 + numAux;
