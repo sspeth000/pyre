@@ -63,32 +63,67 @@ export function XrefsPanel() {
     setExporting(true);
     setExportMessage("");
     try {
-      const { files, failures } = await decompileAll();
+      const { files, failures, undefinedCalls } = await decompileAll();
       if (files.length === 0) throw new Error("No functions were successfully decompiled.");
-      const stem = (fileName ?? "binary").replace(/\.[^.]+$/, "") || "binary";
-      const zipFiles = files.map((file) => {
-        const safeName = file.name.replace(/[^a-zA-Z0-9_.-]+/g, "_").slice(0, 100) || "function";
-        return {
-          name: `${safeName}_0x${file.addr.toString(16)}.c`,
-          content: file.code,
-        };
-      });
-      zipFiles.push({
-        name: "export-report.txt",
-        content: [
-          `Binary: ${fileName ?? "unknown"}`,
-          `Functions discovered: ${binary.functions.length}`,
-          `Successfully decompiled: ${files.length}`,
-          `Failed: ${failures.length}`,
-          "",
-          ...failures,
-        ].join("\n"),
-      });
+
+      const stem = (fileName ?? "binary").replace(/\\.[^.]+$/, "") || "binary";
+      const safe = (value: string) =>
+        value.replace(/[^a-zA-Z0-9_.-]+/g, "_").slice(0, 100) || "function";
+      const scriptPath = (file: { name: string; addr: Hex }) =>
+        `${safe(file.name)}_0x${file.addr.toString(16)}.c`;
+
+      const zipFiles: { name: string; content: string }[] = files.map((file) => ({
+        name: `scripts/${scriptPath(file)}`,
+        content: file.code,
+      }));
+
+      // Group each discovered unnamed callee under the script that called it.
+      const grouped = new Map<string, { caller: string; callees: Map<string, string> }>();
+      for (const edge of undefinedCalls) {
+        const callerKey = edge.caller.addr.toString();
+        let group = grouped.get(callerKey);
+        if (!group) {
+          group = { caller: scriptPath(edge.caller), callees: new Map() };
+          grouped.set(callerKey, group);
+        }
+        group.callees.set(scriptPath(edge.callee), edge.callee.name);
+      }
+
+      for (const [callerKey, group] of grouped) {
+        const folder = `undefined_scripts/${group.caller.replace(/\\.c$/, "")}/`;
+        for (const [calleeFile] of group.callees) {
+          const callee = files.find((f) => scriptPath(f) === calleeFile);
+          if (callee) {
+            zipFiles.push({ name: folder + calleeFile, content: callee.code });
+          } else {
+            zipFiles.push({
+              name: folder + calleeFile,
+              content: `// Discovered from ${group.caller}; address ${callerKey} was queued but not decompiled.\\n`,
+            });
+          }
+        }
+      }
+
+      const report = [
+        `Binary: ${fileName ?? "unknown"}`,
+        `Functions exported: ${files.length}`,
+        `Undefined direct-call targets discovered: ${undefinedCalls.length}`,
+        `Failed: ${failures.length}`,
+        "",
+        "Undefined call groups:",
+        ...[...grouped.values()].map((group) =>
+          `  ${group.caller}: ${[...group.callees.keys()].join(", ")}`,
+        ),
+        "",
+        ...failures,
+      ];
+      zipFiles.push({ name: "report.txt", content: report.join("\\n") });
+
       downloadZip(zipFiles, `${stem}-decompiled.zip`);
       setExportMessage(
         failures.length
-          ? `Exported ${files.length}; ${failures.length} failed`
-          : `Exported all ${files.length} functions`,
+          ? `Exported ${files.length} functions; found ${undefinedCalls.length} unnamed call targets; ${failures.length} failed`
+          : `Exported ${files.length} functions, including ${undefinedCalls.length} unnamed call targets`,
       );
     } catch (err) {
       setExportMessage(err instanceof Error ? err.message : String(err));
