@@ -40,13 +40,14 @@ interface WorkspaceState {
   xrefsTo: Map<string, Hex[]>;
   cache: Map<string, string>;
   cacheOrder: string[];
+  decompiled: Map<string, string>;
   bulkProgress: BulkProgress | null;
   status: "idle" | "loading" | "ready" | "error";
   errorMessage: string | null;
 
   loadFile(file: File): Promise<void>;
   openTab(addr: Hex): Promise<void>;
-  decompileAll(): Promise<{ files: DecompiledFunction[]; failures: string[] }>;
+  decompileAll(): Promise<{ files: DecompiledFunction[]; failures: string[]; undefinedCalls: { caller: DecompiledFunction; callee: DecompiledFunction }[] }>;
   closeTab(addr: Hex): void;
   focusTab(addr: Hex): void;
   reset(): void;
@@ -99,6 +100,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   xrefsTo: new Map(),
   cache: new Map(),
   cacheOrder: [],
+  decompiled: new Map(),
   bulkProgress: null,
   status: "idle",
   errorMessage: null,
@@ -138,6 +140,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         xrefsTo: new Map(),
         cache: new Map(),
         cacheOrder: [],
+        decompiled: new Map(),
         bulkProgress: null,
         status: "ready",
       });
@@ -151,6 +154,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           : null) ??
         binary.functions[0];
       if (first) await get().openTab(first.addr);
+
+      // Start whole-binary analysis automatically after the initial view is ready.
+      // It runs in the background so the interface remains usable.
+      void get().decompileAll().catch((err) => {
+        set({ errorMessage: err instanceof Error ? err.message : String(err) });
+      });
     } catch (err) {
       set({
         status: "error",
@@ -170,7 +179,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
     const fnEntry = state.binary.functions.find((f) => f.addr === addr);
     const name = fnEntry ? functionName(fnEntry) : `FUN_${addr.toString(16)}`;
-    const cached = state.cache.get(addr.toString());
+    const cached = state.decompiled.get(addr.toString()) ?? state.cache.get(addr.toString());
     if (cached) {
       set({
         tabs: [...state.tabs, { addr, name, code: cached, loading: false }],
@@ -190,6 +199,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       const ms = Math.round(performance.now() - t0);
       const cache = new Map(state.cache);
       const cacheOrder = [...state.cacheOrder];
+      const decompiled = new Map(state.decompiled);
+      decompiled.set(key, code);
       const key = addr.toString();
       cache.set(key, code);
       cacheOrder.push(key);
@@ -200,6 +211,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set((s) => ({
         cache,
         cacheOrder,
+        decompiled,
         xrefsTo,
         tabs: s.tabs.map((t) =>
           t.addr === addr ? { ...t, code, loading: false, ms } : t,
@@ -243,6 +255,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const failures: string[] = [];
     const undefinedCalls: { caller: DecompiledFunction; callee: DecompiledFunction }[] = [];
     const xrefsTo = new Map(initial.xrefsTo);
+    const decompiled = new Map(initial.decompiled);
     let completed = 0;
 
     // Only accept FUN_<hex> call targets that point into a mapped region.
@@ -263,9 +276,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
         try {
           code =
+            decompiled.get(key) ??
             get().cache.get(key) ??
             get().tabs.find((tab) => tab.addr === entry.addr && tab.code)?.code ??
             await session.decompile(entry.addr, name);
+          decompiled.set(key, code);
 
           const result: DecompiledFunction = { addr: entry.addr, name, code };
           files.push(result);
@@ -306,6 +321,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         set({
           binary: { ...workingBinary, functions: [...workingBinary.functions] },
           xrefsTo: new Map(xrefsTo),
+          decompiled: new Map(decompiled),
           bulkProgress: {
             completed,
             total: queue.length,
@@ -349,6 +365,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       xrefsTo: new Map(),
       cache: new Map(),
       cacheOrder: [],
+      decompiled: new Map(),
       bulkProgress: null,
       status: "idle",
       errorMessage: null,
