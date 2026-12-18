@@ -73,7 +73,7 @@ export function XrefsPanel() {
         throw new Error("The function inventory is empty.");
       }
 
-      const stem = (fileName ?? "binary").replace(/\\.[^.]+$/, "") || "binary";
+      const stem = (fileName ?? "binary").replace(/\.[^.]+$/, "") || "binary";
       const safe = (value: string) =>
         value.replace(/[^a-zA-Z0-9_.-]+/g, "_").slice(0, 100) || "function";
       const scriptPath = (file: { name: string; addr: Hex }, extension: string) =>
@@ -117,7 +117,7 @@ export function XrefsPanel() {
             "Details:",
             error,
             "",
-          ].join("\\n"),
+          ].join("\n"),
         });
         failed++;
         failureReport.push(`  ${name} @ 0x${entry.addr.toString(16)}: ${error}`);
@@ -134,7 +134,7 @@ export function XrefsPanel() {
         "Failed or unavailable functions:",
         ...failureReport,
       ];
-      zipFiles.push({ name: "report.txt", content: report.join("\\n") });
+      zipFiles.push({ name: "report.txt", content: report.join("\n") });
 
       downloadZip(zipFiles, `${stem}-decompiled.zip`);
       setExportMessage(
