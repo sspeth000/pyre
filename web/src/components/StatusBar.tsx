@@ -61,7 +61,7 @@ export function StatusBar() {
     : "";
 
   return (
-    <div className="h-7 px-3 bg-ink-900 border-t border-ink-800 flex items-center text-xs text-ink-400 gap-3 select-none">
+    <div className="h-10 px-3 bg-ink-900 border-b border-ink-800 flex items-center text-xs text-ink-400 gap-3 select-none">
       <span className="text-accent-fg font-semibold">⌬ Pyre</span>
       <span className="text-ink-700">·</span>
       {binary ? (
