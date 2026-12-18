@@ -77,31 +77,19 @@ export function XrefsPanel() {
         content: file.code,
       }));
 
-      // Group each discovered unnamed callee under the script that called it.
-      const grouped = new Map<string, { caller: string; callees: Map<string, string> }>();
+      // Keep all unnamed functions together in one flat folder.
+      // A callee may be referenced by multiple callers, so deduplicate by address.
+      const undefinedByAddress = new Map<string, DecompiledFunction>();
       for (const edge of undefinedCalls) {
-        const callerKey = edge.caller.addr.toString();
-        let group = grouped.get(callerKey);
-        if (!group) {
-          group = { caller: scriptPath(edge.caller), callees: new Map() };
-          grouped.set(callerKey, group);
-        }
-        group.callees.set(scriptPath(edge.callee), edge.callee.name);
+        const key = edge.callee.addr.toString();
+        if (!undefinedByAddress.has(key)) undefinedByAddress.set(key, edge.callee);
       }
-
-      for (const [callerKey, group] of grouped) {
-        const folder = `undefined_scripts/${group.caller.replace(/\.c$/, "")}/`;
-        for (const [calleeFile] of group.callees) {
-          const callee = files.find((f) => scriptPath(f) === calleeFile);
-          if (callee) {
-            zipFiles.push({ name: folder + calleeFile, content: callee.code });
-          } else {
-            zipFiles.push({
-              name: folder + calleeFile,
-              content: `// Discovered from ${group.caller}; address ${callerKey} was queued but not decompiled.\n`,
-            });
-          }
-        }
+      for (const [key, calleeInfo] of undefinedByAddress) {
+        const callee = files.find((file) => file.addr.toString() === key);
+        zipFiles.push({
+          name: `undefined_scripts/${scriptPath(calleeInfo)}`,
+          content: callee?.code ?? `// Discovered unnamed function at 0x${calleeInfo.addr.toString(16)}; decompilation did not produce source.\\n`,
+        });
       }
 
       const report = [
@@ -111,8 +99,8 @@ export function XrefsPanel() {
         `Failed: ${failures.length}`,
         "",
         "Undefined call groups:",
-        ...[...grouped.values()].map((group) =>
-          `  ${group.caller}: ${[...group.callees.keys()].join(", ")}`,
+        ...undefinedCalls.map((edge) =>
+          `  ${scriptPath(edge.caller)} -> ${scriptPath(edge.callee)}`,
         ),
         "",
         ...failures,
