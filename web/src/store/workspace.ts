@@ -66,7 +66,7 @@ function indexCallers(
   xrefs: Map<string, Hex[]>,
 ) {
   const nameToAddr = new Map<string, Hex>();
-  for (const f of binary.functions) nameToAddr.set(f.name, f.addr);
+  for (const f of binary.functions) {\n    const name = functionName(f);\n    nameToAddr.set(name, f.addr);\n    if (f.name) nameToAddr.set(f.name, f.addr);\n  }
   const seenInThisFn = new Set<string>();
   for (const id of iterCallsites(code)) {
     if (seenInThisFn.has(id)) continue;
