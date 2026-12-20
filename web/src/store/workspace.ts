@@ -261,12 +261,25 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const decompileFailures = new Map(initial.decompileFailures);
     let completed = 0;
 
-    // Only accept FUN_<hex> call targets that point into a mapped region.
-    // Newly accepted targets are queued, so their own direct calls are scanned.
+    // Every parser-known function is queued, not just functions with open tabs.
+    // Also resolve callsites by all parser symbols and all supported Ghidra
+    // address spellings so hidden callees become part of this same inventory.
+    const queued = new Set(queue.map((entry) => entry.addr.toString()));
     const isMappedAddress = (addr: Hex) =>
       workingBinary.regions.some(
         (region) => addr >= region.vaddr && addr < region.vaddr + BigInt(region.bytes.length),
       );
+    const buildNameToAddr = () => {
+      const names = new Map<string, Hex>();
+      for (const fn of workingBinary.functions) {
+        names.set(functionName(fn), fn.addr);
+        if (fn.name) names.set(fn.name, fn.addr);
+      }
+      for (const [addr, symbol] of workingBinary.symbols) {
+        if (symbol) names.set(symbol, addr);
+      }
+      return names;
+    };
 
     set({ bulkProgress: { completed, total: queue.length, failed: 0 } });
 
@@ -290,25 +303,37 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           files.push(result);
 
           const discoveredThisCaller = new Set<string>();
+          const nameToAddr = buildNameToAddr();
           for (const id of iterCallsites(code)) {
-            const match = /^FUN_([0-9a-fA-F]+)$/.exec(id);
-            if (!match) continue;
-            const target = BigInt("0x" + match[1]);
+            // resolveCall handles FUN_<hex>, func_0x<hex>, and named symbols.
+            // WebAssembly func_N names are resolved through the parser registry.
+            const target = resolveCall(id, nameToAddr);
+            if (target == null || target === entry.addr) continue;
             const targetKey = target.toString();
-            if (target === entry.addr || discoveredThisCaller.has(targetKey)) continue;
+            if (discoveredThisCaller.has(targetKey)) continue;
             discoveredThisCaller.add(targetKey);
             if (!isMappedAddress(target)) continue;
 
-            let callee = workingBinary.functions.find((f) => f.addr === target);
+            let callee = workingBinary.functions.find((fn) => fn.addr === target);
             if (!callee) {
-              callee = { addr: target, name: `FUN_${target.toString(16)}` };
-              registerFunction(workingBinary.functions, callee);
+              const syntheticName = /^(?:FUN_[0-9a-fA-F]+|func_0x[0-9a-fA-F]+)$/i.test(id)
+                ? `FUN_${target.toString(16)}`
+                : id;
+              registerFunction(workingBinary.functions, { addr: target, name: syntheticName });
+              callee = workingBinary.functions.find((fn) => fn.addr === target) ?? {
+                addr: target,
+                name: syntheticName,
+              };
+            }
+
+            // Queue by address, not by tab or display name. This also catches
+            // parser-known callees that were absent from the original tab set.
+            if (!queued.has(targetKey)) {
+              queued.add(targetKey);
               queue.push(callee);
-              undefinedCalls.push({
-                caller: result,
-                callee: { addr: target, name: functionName(callee), code: "" },
-              });
-            } else if (callee.name.startsWith("FUN_")) {
+            }
+
+            if (/^(?:FUN_[0-9a-fA-F]+|func_0x[0-9a-fA-F]+)$/i.test(callee.name)) {
               undefinedCalls.push({
                 caller: result,
                 callee: { addr: target, name: functionName(callee), code: "" },
