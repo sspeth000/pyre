@@ -109,7 +109,7 @@ export function XrefsPanel() {
         const key = entry.addr.toString();
         const code = decompiled.get(key);
         if (code) {
-          const isUndefined = /^FUN_[0-9a-fA-F]+$/.test(name);
+          const isUndefined = /^(?:FUN_[0-9a-fA-F]+|func_0x[0-9a-fA-F]+)$/i.test(name);
           zipFiles.push({
             name: `${isUndefined ? "undefined_scripts" : "scripts"}/${scriptPath({ name, addr: entry.addr }, "c")}`,
             content: code,
